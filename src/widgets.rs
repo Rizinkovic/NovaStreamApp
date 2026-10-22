@@ -9,7 +9,7 @@ use eframe::egui::{
 pub fn card<R>(ui: &mut Ui, c: &Colors, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
         .fill(c.card)
-        .stroke(Stroke::new(1.0, c.stroke))
+        .stroke(Stroke::new(1.0_f32, c.stroke))
         .corner_radius(CornerRadius::same(20))
         .inner_margin(Margin::same(22))
         .show(ui, |ui| {
@@ -111,7 +111,7 @@ pub fn ghost_button(ui: &mut Ui, c: &Colors, text: &str) -> Response {
     let hover = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.15);
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(18), mix(Color32::TRANSPARENT, c.accent, 0.16 * hover));
-    p.rect_stroke(rect, CornerRadius::same(18), Stroke::new(1.5, c.accent), StrokeKind::Inside);
+    p.rect_stroke(rect, CornerRadius::same(18), Stroke::new(1.5_f32, c.accent), StrokeKind::Inside);
     p.text(rect.center(), Align2::CENTER_CENTER, text, font, c.accent);
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }

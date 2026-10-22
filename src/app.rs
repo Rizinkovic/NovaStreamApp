@@ -97,7 +97,7 @@ impl App {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Log(l) => self.push_log(l),
-                Msg::Retry(_) => {
+                Msg::Retry => {
                     self.stage = Stage::Retry;
                     self.push_log(tr(self.s.lang, "retrying").into());
                 }
@@ -558,7 +558,7 @@ impl eframe::App for App {
         egui::SidePanel::left("nav")
             .exact_width(250.0)
             .resizable(false)
-            .frame(egui::Frame::new().fill(c.sidebar).inner_margin(Margin::symmetric(16, 8)).stroke(Stroke::new(1.0, c.stroke)))
+            .frame(egui::Frame::new().fill(c.sidebar).inner_margin(Margin::symmetric(16, 8)).stroke(Stroke::new(1.0_f32, c.stroke)))
             .show(ctx, |ui| self.sidebar(ui, now));
 
         egui::CentralPanel::default()

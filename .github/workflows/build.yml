@@ -8,52 +8,123 @@ on:
 permissions:
   contents: write
 
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  CARGO_TERM_COLOR: never
+
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      - name: Toolchain info
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Run tests
+        run: |
+          cargo test --locked
+          if ($LASTEXITCODE -ne 0) { throw "cargo test failed ($LASTEXITCODE)" }
+
       - name: Build release exe
-        run: cargo build --release
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
+          $exe = "target/release/novastream-pro.exe"
+          if (-not (Test-Path $exe)) { throw "Expected $exe was not produced" }
+          "{0}: {1:N1} MB" -f $exe, ((Get-Item $exe).Length / 1MB)
 
       - name: Fetch engine binaries (yt-dlp, ffmpeg, deno)
-        shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"   # much faster Invoke-WebRequest
+
+          function Get-File([string]$Url, [string]$Out) {
+            for ($i = 1; $i -le 4; $i++) {
+              try {
+                Invoke-WebRequest -Uri $Url -OutFile $Out -UseBasicParsing
+                if ((Get-Item $Out).Length -gt 0) { return }
+              } catch {
+                Write-Host "Download attempt $i failed for ${Url}: $($_.Exception.Message)"
+              }
+              Start-Sleep -Seconds (5 * $i)
+            }
+            throw "Could not download $Url after 4 attempts"
+          }
+
           New-Item -ItemType Directory -Force installer/bin, tmp | Out-Null
-          Invoke-WebRequest https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -OutFile installer/bin/yt-dlp.exe
-          Invoke-WebRequest https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip -OutFile tmp/deno.zip
+
+          Get-File "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" "installer/bin/yt-dlp.exe"
+
+          Get-File "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" "tmp/deno.zip"
           Expand-Archive tmp/deno.zip tmp/deno -Force
           Copy-Item tmp/deno/deno.exe installer/bin/deno.exe
-          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip -OutFile tmp/ffmpeg.zip
-          Expand-Archive tmp/ffmpeg.zip tmp/ffmpeg -Force
-          Copy-Item (Get-ChildItem tmp/ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName installer/bin/ffmpeg.exe
-          Get-ChildItem installer/bin
 
-      - name: Locate French.isl
-        shell: pwsh
-        run: |
-          $iss = "${env:ProgramFiles(x86)}\Inno Setup 6"
-          if (-not (Test-Path $iss)) { choco install innosetup -y --no-progress }
-          $src = Join-Path $iss "Languages\French.isl"
-          if (Test-Path $src) { Copy-Item $src installer/French.isl }
-          else { Invoke-WebRequest https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/French.isl -OutFile installer/French.isl }
+          Get-File "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip" "tmp/ffmpeg.zip"
+          Expand-Archive tmp/ffmpeg.zip tmp/ffmpeg -Force
+          $ff = Get-ChildItem tmp/ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw "ffmpeg.exe not found inside the downloaded archive" }
+          Copy-Item $ff.FullName installer/bin/ffmpeg.exe
+
+          foreach ($f in "yt-dlp.exe", "deno.exe", "ffmpeg.exe") {
+            if (-not (Test-Path "installer/bin/$f")) { throw "Missing installer/bin/$f" }
+          }
+          Get-ChildItem installer/bin | Format-Table Name, Length
 
       - name: Build installer
-        shell: pwsh
-        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer/setup.iss'
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
 
-      - uses: actions/upload-artifact@v4
+          # windows-latest ships Inno Setup 6; only install it if the image ever stops doing so.
+          $inno = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6"
+          $iscc = Join-Path $inno "ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed ($LASTEXITCODE)" }
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          Write-Host "Using $iscc (v$((Get-Item $iscc).VersionInfo.ProductVersion))"
+
+          # French language file: prefer the one bundled with Inno Setup, else download it.
+          $bundled = Join-Path $inno "Languages\French.isl"
+          if (Test-Path $bundled) {
+            Copy-Item $bundled installer/French.isl -Force
+          } else {
+            Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/French.isl" -OutFile installer/French.isl
+          }
+          if (-not (Test-Path installer/French.isl)) { throw "installer/French.isl is missing" }
+
+          # Single source of truth for the version: Cargo.toml
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if (-not $ver) { throw "Could not read version from Cargo.toml" }
+          Write-Host "Packaging version $ver"
+
+          & $iscc /Q "/DMyAppVersion=$ver" installer/setup.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+
+          if (-not (Get-ChildItem dist -Filter "NovaStreamPro-Setup-*.exe" -ErrorAction SilentlyContinue)) {
+            throw "Installer was not produced in dist/"
+          }
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v6
         with:
           name: NovaStreamPro-Setup
           path: dist/NovaStreamPro-Setup-*.exe
+          if-no-files-found: error
 
       - name: Attach to GitHub release (tags only)
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/NovaStreamPro-Setup-*.exe

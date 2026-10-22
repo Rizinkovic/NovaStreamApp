@@ -45,7 +45,7 @@ pub enum Outcome {
 
 pub enum Msg {
     Log(String),
-    Retry(usize),
+    Retry,
     Progress(Progress),
     Finalizing,
     File(String),
@@ -151,6 +151,39 @@ fn clean(s: &str) -> String {
     if t.is_empty() || t == "NA" || t.starts_with("Unknown") { "—".into() } else { t.into() }
 }
 
+/// Number of `|`-separated fields in the progress template after the `NSP|` prefix:
+/// status, percent, speed, eta, playlist_index, n_entries, title.
+const NSP_FIELDS: usize = 7;
+
+enum Parsed {
+    Finished,
+    Progress(Progress),
+}
+
+fn parse_progress_line(rest: &str) -> Option<Parsed> {
+    // splitn keeps any '|' inside the title in the last field
+    let f: Vec<&str> = rest.splitn(NSP_FIELDS, '|').collect();
+    if f.len() != NSP_FIELDS {
+        return None;
+    }
+    if f[0] == "finished" {
+        return Some(Parsed::Finished);
+    }
+    let pct = f[1].trim().trim_end_matches('%').parse::<f32>().unwrap_or(0.0) / 100.0;
+    let idx = match (f[4].trim().parse::<u32>(), f[5].trim().parse::<u32>()) {
+        (Ok(i), Ok(n)) => Some((i, n)),
+        _ => None,
+    };
+    Some(Parsed::Progress(Progress {
+        pct: pct.clamp(0.0, 1.0),
+        speed: clean(f[2]),
+        speed_mb: parse_speed_mb(f[2].trim()),
+        eta: clean(f[3]),
+        idx,
+        title: f[6].trim().to_string(),
+    }))
+}
+
 // ── attempts ladder (no sign-in required unless the user opted in) ───────────
 fn attempts(p: &JobParams) -> Vec<Vec<String>> {
     let ea = |v: &str| vec!["--extractor-args".to_string(), format!("youtube:player_client={v}")];
@@ -253,6 +286,9 @@ fn run_attempt(
         }
     };
     handle.pid.store(child.id(), Ordering::SeqCst);
+    if handle.cancel.load(Ordering::SeqCst) {
+        kill_tree(child.id());
+    }
     let bot = Arc::new(AtomicBool::new(false));
     let last_err = Arc::new(Mutex::new(String::new()));
 
@@ -272,29 +308,10 @@ fn run_attempt(
     let stdout = child.stdout.take().unwrap();
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         if let Some(rest) = line.strip_prefix("NSP|") {
-            let f: Vec<&str> = rest.splitn(8, '|').collect();
-            if f.len() == 8 {
-                if f[0] == "finished" {
-                    send(tx, ctx, Msg::Finalizing);
-                    continue;
-                }
-                let pct = f[1].trim().trim_end_matches('%').parse::<f32>().unwrap_or(0.0) / 100.0;
-                let idx = match (f[4].trim().parse::<u32>(), f[5].trim().parse::<u32>()) {
-                    (Ok(i), Ok(n)) => Some((i, n)),
-                    _ => None,
-                };
-                send(
-                    tx,
-                    ctx,
-                    Msg::Progress(Progress {
-                        pct: pct.clamp(0.0, 1.0),
-                        speed: clean(f[2]),
-                        speed_mb: parse_speed_mb(f[2].trim()),
-                        eta: clean(f[3]),
-                        idx,
-                        title: f[6].trim().to_string(),
-                    }),
-                );
+            match parse_progress_line(rest) {
+                Some(Parsed::Finished) => send(tx, ctx, Msg::Finalizing),
+                Some(Parsed::Progress(p)) => send(tx, ctx, Msg::Progress(p)),
+                None => {}
             }
         } else if let Some(path) = line.strip_prefix("NSDONE|") {
             *files += 1;
@@ -331,8 +348,12 @@ pub fn start(params: JobParams, tx: Sender<Msg>, ctx: egui::Context) -> Handle {
         let ladder = attempts(&params);
         let mut outcome = Outcome::Failed;
         for (i, extra) in ladder.iter().enumerate() {
+            if h2.cancel.load(Ordering::SeqCst) {
+                outcome = Outcome::Cancelled;
+                break;
+            }
             if i > 0 {
-                send(&tx, &ctx, Msg::Retry(i));
+                send(&tx, &ctx, Msg::Retry);
             }
             let mut args = base_args(&params, deno_dir.clone());
             args.extend(extra.iter().cloned());
@@ -403,6 +424,26 @@ mod tests {
     fn speed() {
         assert!((parse_speed_mb("2.50MiB/s") - 2.5).abs() < 0.01);
         assert!((parse_speed_mb("512.00KiB/s") - 0.5).abs() < 0.01);
+    }
+    #[test]
+    fn progress_line_parses() {
+        let line = "downloading| 42.5%|2.50MiB/s|00:12|3|10|My | piped title";
+        match parse_progress_line(line) {
+            Some(Parsed::Progress(p)) => {
+                assert!((p.pct - 0.425).abs() < 1e-4);
+                assert_eq!(p.idx, Some((3, 10)));
+                assert_eq!(p.title, "My | piped title");
+                assert!((p.speed_mb - 2.5).abs() < 0.01);
+            }
+            _ => panic!("progress line was not parsed"),
+        }
+        assert!(matches!(parse_progress_line("finished|100%|NA|NA|NA|NA|t"), Some(Parsed::Finished)));
+        // single (non-playlist) video: index fields are "NA"
+        match parse_progress_line("downloading|10%|1.0MiB/s|00:30|NA|NA|Clip") {
+            Some(Parsed::Progress(p)) => assert_eq!(p.idx, None),
+            _ => panic!(),
+        }
+        assert!(parse_progress_line("garbage").is_none());
     }
     #[test]
     fn ladder_with_cookies_last() {

@@ -1,5 +1,7 @@
-#define MyAppName "NovaStream Pro"
-#define MyAppVersion "2.0.0"
+﻿#define MyAppName "NovaStream Pro"
+#ifndef MyAppVersion
+  #define MyAppVersion "2.0.0"
+#endif
 #define MyAppExe "NovaStreamPro.exe"
 
 [Setup]

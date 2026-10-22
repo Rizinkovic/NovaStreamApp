@@ -130,7 +130,7 @@ pub fn apply(ctx: &egui::Context, c: &Colors, dark: bool) {
     v.override_text_color = Some(c.text);
     v.hyperlink_color = c.accent;
     v.selection.bg_fill = mix(c.accent, c.bg, 0.55);
-    v.selection.stroke = egui::Stroke::new(1.0, c.accent);
+    v.selection.stroke = egui::Stroke::new(1.0_f32, c.accent);
     let r = CornerRadius::same(12);
     for w in [
         &mut v.widgets.noninteractive,
@@ -141,16 +141,16 @@ pub fn apply(ctx: &egui::Context, c: &Colors, dark: bool) {
     ] {
         w.corner_radius = r;
     }
-    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, c.stroke);
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, c.stroke);
     v.widgets.inactive.bg_fill = c.card_hi;
     v.widgets.inactive.weak_bg_fill = c.card_hi;
-    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, c.stroke);
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, c.stroke);
     v.widgets.hovered.bg_fill = mix(c.card_hi, c.accent, 0.18);
     v.widgets.hovered.weak_bg_fill = mix(c.card_hi, c.accent, 0.18);
-    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, c.accent);
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, c.accent);
     v.widgets.active.bg_fill = c.accent_dark;
     v.widgets.active.weak_bg_fill = c.accent_dark;
-    v.widgets.active.bg_stroke = egui::Stroke::new(1.0, c.accent);
+    v.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, c.accent);
     v.window_corner_radius = CornerRadius::same(18);
     v.menu_corner_radius = CornerRadius::same(14);
     ctx.set_visuals(v);
