@@ -1,0 +1,59 @@
+name: Build Windows installer
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release exe
+        run: cargo build --release
+
+      - name: Fetch engine binaries (yt-dlp, ffmpeg, deno)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force installer/bin, tmp | Out-Null
+          Invoke-WebRequest https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe -OutFile installer/bin/yt-dlp.exe
+          Invoke-WebRequest https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip -OutFile tmp/deno.zip
+          Expand-Archive tmp/deno.zip tmp/deno -Force
+          Copy-Item tmp/deno/deno.exe installer/bin/deno.exe
+          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip -OutFile tmp/ffmpeg.zip
+          Expand-Archive tmp/ffmpeg.zip tmp/ffmpeg -Force
+          Copy-Item (Get-ChildItem tmp/ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName installer/bin/ffmpeg.exe
+          Get-ChildItem installer/bin
+
+      - name: Locate French.isl
+        shell: pwsh
+        run: |
+          $iss = "${env:ProgramFiles(x86)}\Inno Setup 6"
+          if (-not (Test-Path $iss)) { choco install innosetup -y --no-progress }
+          $src = Join-Path $iss "Languages\French.isl"
+          if (Test-Path $src) { Copy-Item $src installer/French.isl }
+          else { Invoke-WebRequest https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/French.isl -OutFile installer/French.isl }
+
+      - name: Build installer
+        shell: pwsh
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer/setup.iss'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NovaStreamPro-Setup
+          path: dist/NovaStreamPro-Setup-*.exe
+
+      - name: Attach to GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/NovaStreamPro-Setup-*.exe

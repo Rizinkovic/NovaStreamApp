@@ -1,0 +1,5 @@
+target/
+dist/
+tmp/
+installer/bin/
+installer/French.isl

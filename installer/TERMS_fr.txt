@@ -1,0 +1,17 @@
+﻿NOVASTREAM PRO - CONDITIONS D'UTILISATION ET LICENCE
+Version 2.0.0 - Copyright (c) Song Richard (Rizinkovic)
+
+1. LICENCE
+NovaStream Pro est fourni gratuitement sous licence MIT. Il est fourni « TEL QUEL », sans garantie d'aucune sorte, expresse ou implicite. L'auteur ne peut être tenu responsable de toute réclamation, tout dommage ou toute autre responsabilité découlant de l'utilisation du logiciel.
+
+2. UTILISATION RESPONSABLE
+NovaStream Pro est un outil qui télécharge des contenus depuis les sites que vous lui indiquez. Vous êtes seul responsable de ce que vous téléchargez. Ne téléchargez que des contenus dont vous êtes propriétaire, qui sont dans le domaine public, qui sont sous licence autorisant le téléchargement, ou dont vous avez légalement le droit de conserver une copie. Respectez le droit d'auteur et les conditions d'utilisation des sites visités. L'auteur n'encourage ni ne tolère le piratage.
+
+3. COMPOSANTS TIERS
+NovaStream Pro installe et utilise des programmes open source indépendants, chacun sous sa propre licence : yt-dlp (Unlicense), FFmpeg (LGPL) et Deno (MIT). Ils se trouvent dans le dossier « bin » du répertoire d'installation et peuvent être mis à jour automatiquement afin que les téléchargements continuent de fonctionner.
+
+4. VIE PRIVÉE
+NovaStream Pro n'a ni compte, ni télémétrie, ni statistiques d'usage. Les paramètres et l'historique sont stockés localement dans votre profil utilisateur (%APPDATA%\NovaStreamPro). Le trafic réseau se limite aux sites depuis lesquels vous téléchargez et à GitHub (mises à jour du moteur). Si vous autorisez l'application à utiliser la session de votre navigateur, les cookies sont lus localement par yt-dlp et ne sont envoyés qu'au site depuis lequel vous téléchargez.
+
+5. ACCEPTATION
+En cliquant sur « J'accepte le contrat » vous confirmez avoir lu et accepté ces conditions.
