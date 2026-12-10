@@ -14,6 +14,12 @@ cargo build --release
 & "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe" installer\setup.iss
 ```
 
+## Updates and downloads
+- Checks GitHub Releases for the latest stable Windows installer from inside Settings.
+- Downloads updates with retry and resume support, then launches the standard installer.
+- Video format selection requires an actual audio stream; it will not silently fall back to a video-only format.
+- Network downloads use longer retry windows, resumable fragments, and conservative fragment concurrency for unstable connections.
+
 ## Features
 - Video (best … 240p, mp4) or MP3 (96/128/192/320 kbps), subtitles EN/FR (.srt)
 - Entire playlists, numbered, in their own folder; unavailable items are skipped
