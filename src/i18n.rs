@@ -73,6 +73,9 @@ pub fn tr(l: Lang, k: &'static str) -> &'static str {
         "show_speed" => ("Show speed", "Afficher la vitesse"),
         "embed_meta" => ("Embed cover art & tags", "Intégrer pochette et métadonnées"),
         "auto_update" => ("Keep download engine up to date", "Garder le moteur à jour"),
+        "app_updates" => ("Application updates", "Mises à jour de l’application"),
+        "check_updates" => ("Check for updates", "Rechercher des mises à jour"),
+        "download_install" => ("Download and install", "Télécharger et installer"),
         "advanced" => ("Advanced", "Avancé"),
         "cookies_browser" => ("Borrow session from browser", "Utiliser la session d'un navigateur"),
         "cookies_browser_hint" => (
