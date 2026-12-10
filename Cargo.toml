@@ -1,6 +1,6 @@
 [package]
 name = "novastream-pro"
-version = "2.4.0"
+version = "2.4.1"
 edition = "2021"
 authors = ["Song Richard (Rizinkovic)"]
 description = "NovaStream Pro - Ultimate Downloader"
