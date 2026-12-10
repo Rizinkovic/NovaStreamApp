@@ -52,6 +52,10 @@ pub enum Msg {
     Finished(Outcome),
     Engine(String),
     UpdateDone,
+    AppUpdateAvailable(String, String),
+    AppUpdateCurrent(String),
+    AppUpdateError(String),
+    AppInstallerReady(String),
 }
 
 pub struct Handle {
@@ -208,8 +212,14 @@ fn base_args(p: &JobParams, ytdlp_dir_has_deno: Option<PathBuf>) -> Vec<String> 
     let mut a: Vec<String> = vec![
         s("--ignore-config"), s("--newline"), s("--no-colors"), s("--progress"),
         s("--windows-filenames"), s("--trim-filenames"), s("180"),
-        s("--retries"), s("10"), s("--fragment-retries"), s("10"),
-        s("--concurrent-fragments"), s("4"),
+        s("--continue"), s("--no-overwrites"),
+        s("--socket-timeout"), s("30"), s("--buffer-size"), s("64K"),
+        s("--retries"), s("20"), s("--fragment-retries"), s("20"),
+        s("--extractor-retries"), s("5"), s("--file-access-retries"), s("10"),
+        s("--retry-sleep"), s("http:exp=1:20"),
+        s("--retry-sleep"), s("fragment:exp=1:20"),
+        s("--retry-sleep"), s("extractor:exp=1:10"),
+        s("--concurrent-fragments"), s("2"),
         s("--progress-template"),
         s("download:NSP|%(progress.status)s|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(info.playlist_index)s|%(info.n_entries)s|%(info.title)s"),
         s("--print"), s("after_move:NSDONE|%(filepath)s"),
@@ -248,9 +258,9 @@ fn base_args(p: &JobParams, ytdlp_dir_has_deno: Option<PathBuf>) -> Vec<String> 
     } else {
         let q = p.quality.trim_end_matches('p');
         let fmt = if q == "best" || q.is_empty() {
-            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio/bestvideo+bestaudio/best".to_string()
+            "bestvideo[height>0][ext=mp4]+bestaudio[acodec!=none][ext=m4a]/bestvideo[height>0]+bestaudio[acodec!=none]/best[height>0][acodec!=none]".to_string()
         } else {
-            format!("bestvideo[height<={q}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={q}][ext=mp4]+bestaudio/bestvideo[height<={q}]+bestaudio/best")
+            format!("bestvideo[height<={q}][ext=mp4]+bestaudio[acodec!=none][ext=m4a]/bestvideo[height<={q}]+bestaudio[acodec!=none]/best[height<={q}][height>0][acodec!=none]")
         };
         a.extend([s("-f"), fmt, s("--merge-output-format"), s("mp4")]);
         if p.embed_meta {
@@ -382,6 +392,87 @@ pub fn start(params: JobParams, tx: Sender<Msg>, ctx: egui::Context) -> Handle {
     handle
 }
 
+
+fn version_parts(v: &str) -> Vec<u64> {
+    v.trim().trim_start_matches('v').split('.')
+        .map(|part| part.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0))
+        .collect()
+}
+
+fn version_is_newer(latest: &str, current: &str) -> bool {
+    let a = version_parts(latest);
+    let b = version_parts(current);
+    for i in 0..a.len().max(b.len()) {
+        let av = *a.get(i).unwrap_or(&0);
+        let bv = *b.get(i).unwrap_or(&0);
+        if av != bv { return av > bv; }
+    }
+    false
+}
+
+pub fn check_app_update(tx: Sender<Msg>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let output = command(Path::new("curl.exe"))
+            .args(["--location", "--fail", "--silent", "--show-error", "--retry", "4",
+                "--retry-delay", "2", "--connect-timeout", "25", "--max-time", "60",
+                "--header", "User-Agent: NovaStream-Pro",
+                "https://api.github.com/repos/Rizinkovic/NovaStreamApp/releases/latest"])
+            .output();
+        let Ok(output) = output else {
+            send(&tx, &ctx, Msg::AppUpdateError("Could not start curl.exe.".into()));
+            return;
+        };
+        if !output.status.success() {
+            send(&tx, &ctx, Msg::AppUpdateError("GitHub update check failed. Check your connection and retry.".into()));
+            return;
+        }
+        let data: serde_json::Value = match serde_json::from_slice(&output.stdout) {
+            Ok(v) => v,
+            Err(_) => {
+                send(&tx, &ctx, Msg::AppUpdateError("GitHub returned an invalid release response.".into()));
+                return;
+            }
+        };
+        let tag = data.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let latest = tag.trim_start_matches('v');
+        if latest.is_empty() {
+            send(&tx, &ctx, Msg::AppUpdateError("No published release was found.".into()));
+            return;
+        }
+        if !version_is_newer(latest, env!("CARGO_PKG_VERSION")) {
+            send(&tx, &ctx, Msg::AppUpdateCurrent(latest.to_string()));
+            return;
+        }
+        let asset = data.get("assets").and_then(|v| v.as_array()).and_then(|assets| {
+            assets.iter().find(|a| a.get("name").and_then(|v| v.as_str())
+                .map(|n| n.starts_with("novastream-pro_v") && n.ends_with(".exe")).unwrap_or(false))
+        });
+        let Some(url) = asset.and_then(|a| a.get("browser_download_url")).and_then(|v| v.as_str()) else {
+            send(&tx, &ctx, Msg::AppUpdateError("The latest release has no Windows installer asset.".into()));
+            return;
+        };
+        send(&tx, &ctx, Msg::AppUpdateAvailable(latest.to_string(), url.to_string()));
+    });
+}
+
+pub fn download_app_update(version: String, url: String, tx: Sender<Msg>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let file = std::env::temp_dir().join(format!("NovaStreamPro-update-v{version}.exe"));
+        let output = command(Path::new("curl.exe"))
+            .args(["--location", "--fail", "--show-error", "--retry", "8",
+                "--retry-delay", "3", "--retry-connrefused", "--connect-timeout", "30",
+                "--continue-at", "-", "--output"])
+            .arg(&file).arg(&url).output();
+        match output {
+            Ok(result) if result.status.success() && std::fs::metadata(&file).map(|m| m.len() > 1_000_000).unwrap_or(false) => {
+                send(&tx, &ctx, Msg::AppInstallerReady(file.to_string_lossy().into_owned()));
+            }
+            Ok(_) => send(&tx, &ctx, Msg::AppUpdateError("Installer download failed. Retry when your connection is stable; partial data is kept for resume.".into())),
+            Err(e) => send(&tx, &ctx, Msg::AppUpdateError(format!("Could not download the update: {e}"))),
+        }
+    });
+}
+
 /// `yt-dlp -U` (self-update) then report the version.
 pub fn update_engine(update: bool, tx: Sender<Msg>, ctx: egui::Context) {
     std::thread::spawn(move || {
@@ -406,6 +497,14 @@ pub fn update_engine(update: bool, tx: Sender<Msg>, ctx: egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn release_version_comparison() {
+        assert!(version_is_newer("2.4.1", "2.4.0"));
+        assert!(version_is_newer("2.5.0", "2.4.9"));
+        assert!(!version_is_newer("2.4.0", "2.4.0"));
+        assert!(!version_is_newer("2.3.9", "2.4.0"));
+    }
+
     #[test]
     fn url_rules() {
         assert!(sanitize_url("https://www.youtube.com/watch?v=abc&list=PL1").is_some());

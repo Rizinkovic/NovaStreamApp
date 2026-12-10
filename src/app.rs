@@ -47,6 +47,10 @@ pub struct App {
     log: Vec<String>,
     engine_ver: String,
     updating: bool,
+    app_update: Option<(String, String)>,
+    app_update_status: String,
+    app_updating: bool,
+    installer_ready: Option<String>,
 }
 
 fn blank_progress() -> Progress {
@@ -60,6 +64,7 @@ impl App {
         let c = Colors::target(s.dark, s.palette);
         let (tx, rx) = channel();
         engine::update_engine(s.auto_update, tx.clone(), cc.egui_ctx.clone());
+        engine::check_app_update(tx.clone(), cc.egui_ctx.clone());
         Self {
             saved: s.clone(),
             s,
@@ -78,6 +83,10 @@ impl App {
             log: vec![],
             engine_ver: String::new(),
             updating: true,
+            app_update: None,
+            app_update_status: "Checking GitHub for updates…".into(),
+            app_updating: true,
+            installer_ready: None,
         }
     }
 
@@ -141,6 +150,25 @@ impl App {
                 }
                 Msg::Engine(v) => self.engine_ver = v,
                 Msg::UpdateDone => self.updating = false,
+                Msg::AppUpdateAvailable(version, url) => {
+                    self.app_update = Some((version.clone(), url));
+                    self.app_update_status = format!("Version {version} is available.");
+                    self.app_updating = false;
+                }
+                Msg::AppUpdateCurrent(version) => {
+                    self.app_update = None;
+                    self.app_update_status = format!("NovaStream Pro {version} is up to date.");
+                    self.app_updating = false;
+                }
+                Msg::AppUpdateError(error) => {
+                    self.app_update_status = error;
+                    self.app_updating = false;
+                }
+                Msg::AppInstallerReady(path) => {
+                    self.app_update_status = "Installer downloaded. Opening setup…".into();
+                    self.app_updating = false;
+                    self.installer_ready = Some(path);
+                }
             }
         }
     }
@@ -370,28 +398,33 @@ impl App {
             muted(ui, &c, tr(l, "library_empty"));
             return;
         }
-        let mut open_path: Option<String> = None;
+        let mut open_file: Option<String> = None;
+        let mut open_folder: Option<String> = None;
         for it in &self.hist {
             card(ui, &c, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.set_max_width(ui.available_width() - 130.0);
-                        ui.add(egui::Label::new(RichText::new(&it.name).size(18.0).strong()).truncate());
+                        let title = ui.add(egui::Label::new(RichText::new(&it.name).size(18.0).strong()).truncate().sense(Sense::click()));
+                        if title.clicked() { open_file = Some(it.path.clone()); }
+                        if title.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
                         let kind = if it.audio { "MP3" } else { "MP4" };
                         muted(ui, &c, &format!("{kind} · {}", fmt_time(it.when)));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ghost_button(ui, &c, tr(l, "show")).clicked() {
-                            open_path = Some(it.path.clone());
+                            open_folder = Some(it.path.clone());
                         }
                     });
                 });
             });
         }
-        if let Some(p) = open_path {
-            let parent = std::path::Path::new(&p).parent().map(|x| x.to_path_buf());
-            if let Some(d) = parent {
-                let _ = open::that(d);
+        if let Some(path) = open_file {
+            let _ = open::that(path);
+        }
+        if let Some(path) = open_folder {
+            if let Some(parent) = std::path::Path::new(&path).parent() {
+                let _ = open::that(parent);
             }
         }
     }
@@ -463,6 +496,24 @@ impl App {
             });
             row(ui, tr(l, "auto_update"), &c, |ui| {
                 toggle(ui, &c, &mut self.s.auto_update);
+            });
+        });
+
+        section_title(ui, &c, tr(l, "app_updates"));
+        card(ui, &c, |ui| {
+            muted(ui, &c, &self.app_update_status);
+            ui.horizontal(|ui| {
+                if let Some((version, url)) = self.app_update.clone() {
+                    if ghost_button(ui, &c, tr(l, "download_install")).clicked() && !self.app_updating {
+                        self.app_updating = true;
+                        self.app_update_status = "Downloading installer (resumable)…".into();
+                        engine::download_app_update(version, url, self.tx.clone(), ui.ctx().clone());
+                    }
+                } else if ghost_button(ui, &c, tr(l, "check_updates")).clicked() && !self.app_updating {
+                    self.app_updating = true;
+                    self.app_update_status = "Checking GitHub for updates…".into();
+                    engine::check_app_update(self.tx.clone(), ui.ctx().clone());
+                }
             });
         });
 
@@ -545,6 +596,13 @@ fn pick_file() -> Option<String> {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pump();
+        if let Some(path) = self.installer_ready.take() {
+            if std::process::Command::new(&path).spawn().is_ok() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                self.app_update_status = "Could not launch the installer. Open the downloaded file manually.".into();
+            }
+        }
         let now = ctx.input(|i| i.time);
 
         // eased colour transition
