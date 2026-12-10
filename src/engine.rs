@@ -498,6 +498,14 @@ pub fn update_engine(update: bool, tx: Sender<Msg>, ctx: egui::Context) {
 mod tests {
     use super::*;
     #[test]
+    fn release_version_comparison() {
+        assert!(version_is_newer("2.4.1", "2.4.0"));
+        assert!(version_is_newer("2.5.0", "2.4.9"));
+        assert!(!version_is_newer("2.4.0", "2.4.0"));
+        assert!(!version_is_newer("2.3.9", "2.4.0"));
+    }
+
+    #[test]
     fn url_rules() {
         assert!(sanitize_url("https://www.youtube.com/watch?v=abc&list=PL1").is_some());
         assert!(sanitize_url("  https://youtu.be/abc ").is_some());
